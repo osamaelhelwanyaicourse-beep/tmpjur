@@ -1,0 +1,429 @@
+// Prisma schema for "قمة المدرب" (Trainer's Summit) - Full system with roles
+// Supports: Trainee / Trainer / Coordinator roles
+// Database: SQLite (dev) — easily switchable to PostgreSQL for Vercel deployment
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ====== المستخدمون (3 أدوار) ======
+model User {
+  id              String   @id @default(cuid())
+  realName        String
+  playName        String
+  email           String   @unique
+  password        String
+  role            String   @default("trainee") // trainee | trainer | coordinator
+  avatar          String?
+  bio             String?
+  // حقول المتدرب فقط
+  teamId          String?
+  currentCampId   Int      @default(1)
+  totalXP         Int      @default(0)
+  coins           Int      @default(0)
+  jokersRemaining Int      @default(2)
+  streak          Int      @default(0)
+  lastSessionDate DateTime?
+  // الحالة
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  team            Team?             @relation(fields: [teamId], references: [id])
+  campProgress    CampProgress[]
+  sessionScores   SessionScore[]
+  gateScores      GateAttempt[]
+  badges          UserBadge[]
+  sideTasks       SideTaskCompletion[]
+  journalEntries  JournalEntry[]
+  shopPurchases   ShopPurchase[]
+  notifications   Notification[]
+  // مراجعات الأقران: مُراجِع
+  givenPeerReviews PeerReview[]      @relation("Reviewer")
+  // مراجعات الأقران: مُراجَع
+  receivedPeerReviews PeerReview[]   @relation("Reviewee")
+  // رسائل المحادثة
+  chatMessages    ChatMessage[]
+  // الإعلانات (للمدرب/المنسّق)
+  announcements   Announcement[]
+  // طلبات المساعدة (الطالب)
+  helpRequestsSent HelpRequest[]     @relation("HelpSeeker")
+  helpRequestsFulfilled HelpRequest[] @relation("Helper")
+  // جدول الجلسات
+  createdSessions  ScheduledSession[]
+  // حضور الجلسات
+  attendanceRecords AttendanceRecord[]
+  // أصوات التصويت
+  votesGiven      Vote[]             @relation("Voter")
+  // بطاقات المفاجآت
+  surpriseCards   UserSurpriseCard[]
+  // استخدام الجوكر
+  jokerUsages     JokerUsage[]
+  // تحديات البوابات (إجابات)
+  gateChallengeSubmissions GateChallengeSubmission[]
+}
+
+// الفريق / القبيلة
+model Team {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  icon        String
+  color       String
+  description String?
+  createdAt   DateTime @default(now())
+
+  members     User[]
+  chatMessages ChatMessage[]
+}
+
+// تقدم المعسكرات
+model CampProgress {
+  id            String   @id @default(cuid())
+  userId        String
+  campId        Int
+  status        String   @default("locked") // locked, active, gate_pending, completed
+  unlockedAt    DateTime?
+  gatePassed    Boolean  @default(false)
+  gateAttempts  Int      @default(0)
+  gateScore     Int      @default(0)
+  gatePassedAt  DateTime?
+  projectAccepted Boolean @default(false)
+  projectFeedback String? // ملاحظات المدرب على المشروع
+  projectAcceptedBy String?
+  xpEarned      Int      @default(0)
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, campId])
+}
+
+// نقاط الجلسات
+model SessionScore {
+  id              String   @id @default(cuid())
+  userId          String
+  sessionId       Int
+  campId          Int
+  attendance      Int      @default(0)
+  sessionTask     Int      @default(0)
+  projectOutput   Int      @default(0)
+  homework        Int      @default(0)
+  journal         Int      @default(0)
+  shadowFeedback  Int      @default(0)
+  totalXP         Int      @default(0)
+  feedback        String? // ملاحظات المقيّم
+  gradedBy       String? // من قيّم (مدرب؟)
+  completedAt     DateTime @default(now())
+
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, sessionId])
+}
+
+// محاولات البوابات
+model GateAttempt {
+  id            String   @id @default(cuid())
+  userId        String
+  campId        Int
+  attemptNumber Int
+  score         Int
+  passed        Boolean  @default(false)
+  feedback      String?
+  attemptedAt   DateTime @default(now())
+
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// الشارات
+model Badge {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String
+  description String
+  type        String   // progress, skill, behavior, secret
+  icon        String
+  points      Int      @default(20)
+  campId      Int?
+
+  users       UserBadge[]
+}
+
+model UserBadge {
+  id         String   @id @default(cuid())
+  userId     String
+  badgeId    String
+  awardedAt  DateTime @default(now())
+  awardedBy  String? // من منحها (المدرب للسرية؟)
+
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  badge      Badge    @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, badgeId])
+}
+
+// المهام الجانبية
+model SideTaskCompletion {
+  id          String   @id @default(cuid())
+  userId      String
+  taskCode    String
+  points      Int
+  description String?
+  verified    Boolean  @default(false) // يحتاج موافقة المدرب؟
+  verifiedBy  String?
+  completedAt DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, taskCode])
+}
+
+// دفتر المدرب
+model JournalEntry {
+  id          String   @id @default(cuid())
+  userId      String
+  sessionId   Int
+  content     String
+  trainerFeedback String? // تعليق المدرب على التأمل
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, sessionId])
+}
+
+// مشتريات المتجر
+model ShopPurchase {
+  id          String   @id @default(cuid())
+  userId      String
+  itemCode    String
+  price       Int
+  purchasedAt DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// الإشعارات
+model Notification {
+  id          String   @id @default(cuid())
+  userId      String
+  type        String
+  title       String
+  message     String
+  read        Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ====== مراجعات الأقران (Peer Review) ======
+model PeerReview {
+  id          String   @id @default(cuid())
+  reviewerId  String // المُراجِع
+  revieweeId  String // المُراجَع
+  campId      Int
+  sessionId   Int?
+  // نموذج SBI
+  situation   String   @default("") // الموقف
+  behavior    String   @default("") // السلوك
+  impact      String   @default("") // الأثر
+  // تقييم رقمي
+  score       Int      @default(0) // 0-100
+  // للبوابة الرابعة: مراجعة مسودة الحقيبة
+  reviewType  String   @default("sbi") // sbi | bag_draft | activity | opener
+  comments    String?
+  createdAt   DateTime @default(now())
+
+  reviewer   User      @relation("Reviewer", fields: [reviewerId], references: [id], onDelete: Cascade)
+  reviewee   User      @relation("Reviewee", fields: [revieweeId], references: [id], onDelete: Cascade)
+}
+
+// ====== المحادثات ======
+model ChatMessage {
+  id          String   @id @default(cuid())
+  userId      String // المُرسِل
+  teamId      String? // رسالة فريق (null = عام للدفعة)
+  content     String
+  type        String   @default("text") // text | announcement | system
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team        Team?    @relation(fields: [teamId], references: [id], onDelete: Cascade)
+}
+
+// ====== الإعلانات ======
+model Announcement {
+  id          String   @id @default(cuid())
+  userId      String // منشئ الإعلان (مدرب/منسّق)
+  type        String   @default("general") // general | weekly_challenge | trainer_week | celebration
+  title       String
+  content     String
+  campId      Int? // موجه لمعسكر معين؟
+  isPinned    Boolean  @default(false)
+  expiresAt   DateTime?
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ====== طلبات المساعدة ======
+model HelpRequest {
+  id          String   @id @default(cuid())
+  seekerId    String // من يطلب المساعدة
+  helperId    String? // من ساعد
+  topic       String
+  description String
+  status      String   @default("open") // open | claimed | fulfilled
+  pointsAwarded Int   @default(0)
+  createdAt   DateTime @default(now())
+  fulfilledAt DateTime?
+
+  seeker      User     @relation("HelpSeeker", fields: [seekerId], references: [id], onDelete: Cascade)
+  helper      User?    @relation("Helper", fields: [helperId], references: [id])
+}
+
+// ====== جدول الجلسات ======
+model ScheduledSession {
+  id          String   @id @default(cuid())
+  sessionId   Int // 1-14
+  title       String
+  scheduledAt DateTime
+  location    String? // حضوري / رابط
+  meetingLink String?
+  notes       String?
+  createdById String // المنسّق الذي أنشأها
+  createdAt   DateTime @default(now())
+
+  createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  attendance  AttendanceRecord[]
+}
+
+// ====== سجل الحضور ======
+model AttendanceRecord {
+  id          String   @id @default(cuid())
+  userId      String
+  sessionId   String // ScheduledSession
+  status      String   @default("absent") // present | late | absent | excused
+  arrivalTime DateTime?
+  notes       String?
+  recordedAt  DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session     ScheduledSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, sessionId])
+}
+
+// ====== التصويت ======
+model Vote {
+  id          String   @id @default(cuid())
+  voterId     String
+  category    String   // trainer_week | best_activity | best_opener
+  targetId    String // ID المُصوّت عليه
+  sessionId   Int?
+  weekNumber  Int?
+  createdAt   DateTime @default(now())
+
+  voter       User     @relation("Voter", fields: [voterId], references: [id], onDelete: Cascade)
+
+  @@unique([voterId, category, weekNumber])
+}
+
+// ====== بطاقات المفاجآت ======
+model SurpriseCard {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String
+  description String
+  type        String   // points | template | title | joker | coin
+  value       Int // مقدار المكافأة
+  icon        String
+  rarity      String   @default("common") // common | rare | epic | legendary
+
+  users       UserSurpriseCard[]
+}
+
+model UserSurpriseCard {
+  id          String   @id @default(cuid())
+  userId      String
+  cardId      String
+  campId      Int? // بعد أي بوابة
+  redeemed    Boolean  @default(false)
+  redeemedAt  DateTime?
+  awardedAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  card        SurpriseCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+}
+
+// ====== استخدام الجوكر ======
+model JokerUsage {
+  id          String   @id @default(cuid())
+  userId      String
+  type        String // extension | consultation | retry
+  context     String // وصف الاستخدام
+  relatedId   String? // معرّف المهمة/الجلسة
+  usedAt      DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ====== تحديات البوابات ======
+// أسئلة/مهام فعلية لكل بوابة بدلاً من slider فقط
+model GateChallenge {
+  id          String   @id @default(cuid())
+  campId      Int
+  type        String   // question | upload | task | scenario
+  question    String
+  options     String?  // JSON string for multiple choice
+  correctAnswer String?
+  explanation String?
+  points      Int      @default(10)
+  order       Int      @default(1)
+  isActive    Boolean  @default(true)
+
+  submissions GateChallengeSubmission[]
+}
+
+model GateChallengeSubmission {
+  id          String   @id @default(cuid())
+  userId      String
+  challengeId String
+  answer      String
+  score       Int      @default(0)
+  feedback    String?
+  submittedAt DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  challenge   GateChallenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, challengeId])
+}
+
+// ====== المحتوى التعليمي ======
+model SessionContent {
+  id          String   @id @default(cuid())
+  sessionId   Int
+  title       String
+  description String?
+  type        String   // template | tool | reference | video
+  url         String?
+  content     String?
+  campId      Int
+  isExclusive Boolean  @default(false) // يُفتح بعد بوابة معينة
+  unlockCampId Int? // يُفتح بعد اجتياز هذا المعسكر
+  createdAt   DateTime @default(now())
+}
+
+// ====== سجل النشاطات (للتقارير) ======
+model ActivityLog {
+  id          String   @id @default(cuid())
+  userId      String?
+  action      String
+  details     String?
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+}
